@@ -1,81 +1,257 @@
-import * as wallet from "../../controllers/distributor/walletController.js";
-import { staffPasswordReset } from "../../controllers/staffPasswordResetController.js";
-import express from "express";
-import * as admin from "../../controllers/admin/adminControler.js";
-import * as distributor from "../../controllers/distributor/distributorController.js";
-import * as content from "../../controllers/admin/contentController.js";
+import { Router } from "express";
+import { pool } from "../../config/db.js";
 import {
-  settleTransaction,
-  getSettlementEvents,
-} from "../../controllers/retailer/paymentController.js";
-import { rateLimit } from "../../middlewares/authentication.js";
-import adminRouteProtector from "../../middlewares/adminRouteProtector.js";
+  admin_login,
+  admin_logout,
+} from "../../controllers/admin/auth.js";
+import { admin_route_protector } from "../../middlewares/route_protector.js";
 
-const router = express.Router();
+import {
+  list_admin_transactions,
+  get_admin_transaction,
+} from "../../controllers/admin/transactions.js";
 
-router.post("/login", rateLimit(10), admin.loginAdmin);
-3;
-const reset = staffPasswordReset("admin");
-router.post("/forgot-password", rateLimit(5), reset.requestOtp);
-router.post("/verify-reset-otp", rateLimit(10), reset.verifyOtp);
-router.post("/reset-password", rateLimit(5), reset.resetPassword);
-router.use(adminRouteProtector);
-router.get("/withdrawals", wallet.getWithdrawals);
-router.patch("/withdrawals/:id", rateLimit(20), wallet.processWithdrawal);
-router.get("/distributors/:id/bank-account", wallet.getBankAccount);
-router.put("/distributors/:id/bank-account", wallet.setBankAccount);
+import {
+  get_admin_distributor_wallet,
+  list_admin_distributor_wallet_ledger,
+  get_admin_retailer_wallet,
+  list_admin_retailer_wallet_ledger,
+} from "../../controllers/admin/wallets.js";
 
-router.post("/password", rateLimit(10), admin.changeAdminPassword);
-router.get("/profile", admin.getAdminProfile);
-router.post("/logout", admin.logoutAdmin);
-router.get("/dashboard", admin.getDashboard);
-router.post("/admins", admin.createAdmin);
-router.get("/admins", admin.getAdmins);
-router.patch("/admins/:id/status", admin.updateAdminStatus);
-router.post("/distributors", distributor.createDistributor);
-router.get("/distributors", distributor.getDistributors);
-router.patch("/distributors/:id/status", distributor.updateDistributorStatus);
-router.post("/retailers", distributor.createRetailer);
-router.get("/retailers", distributor.getRetailers);
-router.patch("/retailers/:id/status", distributor.updateRetailerStatus);
-router.get("/interests", distributor.getInterests);
-router.patch("/interests/:id", distributor.updateInterest);
-router.get("/transactions", admin.getTransactions);
-router.post("/transactions/:id/settle", rateLimit(30), settleTransaction);
-router.get("/transactions/:id/events", getSettlementEvents);
-router.put("/commissions", content.setCommission);
-router.get("/commissions", content.getCommissions);
-router.post("/operators", content.createOperator);
-router.get("/operators", content.getOperators);
-router.patch("/operators/:id", content.updateOperator);
-router.delete("/operators/:id", content.deleteOperator);
-router.post("/circles", content.createCircle);
-router.get("/circles", content.getCircles);
-router.patch("/circles/:id", content.updateCircle);
-router.delete("/circles/:id", content.deleteCircle);
-router.post("/plans", content.createPlan);
-router.get("/plans", content.getPlans);
-router.patch("/plans/:id", content.updatePlan);
-router.delete("/plans/:id", content.deletePlan);
-router.post("/faqs", content.createFaq);
-router.get("/faqs", content.getFaqs);
-router.patch("/faqs/:id", content.updateFaq);
-router.delete("/faqs/:id", content.deleteFaq);
-router.post("/privacy-policies", content.createPrivacyPolicy);
-router.get("/privacy-policies", content.getPrivacyPolicies);
-router.patch("/privacy-policies/:id", content.updatePrivacyPolicy);
-router.delete("/privacy-policies/:id", content.deletePrivacyPolicy);
-router.post("/companies", content.createCompany);
-router.get("/companies", content.getCompanies);
-router.patch("/companies/:id", content.updateCompany);
-router.delete("/companies/:id", content.deleteCompany);
-router.post("/team-contacts", content.createTeamContact);
-router.get("/team-contacts", content.getTeamContacts);
-router.patch("/team-contacts/:id", content.updateTeamContact);
-router.delete("/team-contacts/:id", content.deleteTeamContact);
-router.post("/developers", content.createDeveloper);
-router.get("/developers", content.getDevelopers);
-router.patch("/developers/:id", content.updateDeveloper);
-router.delete("/developers/:id", content.deleteDeveloper);
+import {
+  list_admin_distributor_commission_history,
+  list_distributor_commission_slabs,
+  list_admin_retailer_commission_history,
+  list_retailer_commission_slabs,
+  create_distributor_commission_slab,
+  update_distributor_commission_slab,
+  delete_distributor_commission_slab,
+  create_retailer_commission_slab,
+  update_retailer_commission_slab,
+  list_all_distributor_commission_slabs,
+  list_all_retailer_commission_slabs,
+} from "../../controllers/admin/commissions.js";
+
+import {
+  list_admin_operators,
+  list_admin_circles,
+  list_admin_plans,
+} from "../../controllers/admin/catalog.js";
+
+import {
+  get_operator,
+  get_circle,
+  get_plan,
+  create_operator,
+  update_operator,
+  delete_operator,
+  create_circle,
+  update_circle,
+  delete_circle,
+  create_plan,
+  update_plan,
+  delete_plan,
+} from "../../controllers/admin/catalog.js";
+
+import {
+  list_admin_retailers,
+  create_admin_retailer,
+  get_admin_retailer,
+  update_admin_retailer_status,
+  list_admin_retailer_update_requests,
+  get_admin_retailer_update_request,
+  approve_admin_retailer_update_request,
+  reject_admin_retailer_update_request,
+} from "../../controllers/admin/retailers.js";
+
+import {
+  list_admin_faqs,
+  list_admin_privacy_policies,
+  list_admin_company_details,
+  list_admin_team_contacts,
+  list_admin_developer_details,
+} from "../../controllers/admin/content.js";
+
+import {
+  create_faq,
+  update_faq,
+  create_privacy_policy,
+  update_privacy_policy,
+  create_company_details,
+  update_company_details,
+  create_team_contact,
+  update_team_contact,
+  create_developer_details,
+  update_developer_details,
+  delete_faq,
+  delete_privacy_policy,
+  delete_company_details,
+  delete_team_contact,
+  delete_developer_details,
+} from "../../controllers/admin/content.js";
+
+import {
+  list_admin_bank_accounts,
+  get_admin_bank_account,
+  list_withdrawals,
+  get_withdrawal,
+  update_withdrawal_status,
+  create_distributor,
+  update_distributor_status,
+  update_bank_account_status,
+  list_distributors,
+  get_distributor,
+  list_distributor_update_requests_for_review,
+  view_distributor_update_request_for_review,
+  approve_distributor_update_request,
+  reject_distributor_update_request,
+} from "../../controllers/admin/distributor.js";
+
+const router = Router();
+
+router.post("/login", admin_login);
+router.post("/logout", admin_logout);
+
+router.post("/distributors", admin_route_protector, create_distributor);
+router.patch(
+  "/distributors/:id/status",
+  admin_route_protector,
+  update_distributor_status,
+);
+
+const active_admin = async (req, res, next) => {
+  const admin = await pool.query(
+    `SELECT id FROM admins WHERE id = $1 AND status = 'active'`,
+    [req.admin.id],
+  );
+
+  if (admin.rowCount === 0) {
+    return res
+      .status(403)
+      .json({ success: false, message: "Permission denied." });
+  }
+
+  next();
+};
+
+router.use("/distributor-update-requests", admin_route_protector, active_admin);
+router.get(
+  "/distributor-update-requests",
+  list_distributor_update_requests_for_review,
+);
+router.get(
+  "/distributor-update-requests/:id",
+  view_distributor_update_request_for_review,
+);
+router.patch(
+  "/distributor-update-requests/:id/approve",
+  approve_distributor_update_request,
+);
+router.patch(
+  "/distributor-update-requests/:id/reject",
+  reject_distributor_update_request,
+);
+
+router.get("/transactions", admin_route_protector, list_admin_transactions);
+router.get("/transactions/:id", admin_route_protector, get_admin_transaction);
+
+router.get("/distributors/:id/wallet", admin_route_protector, get_admin_distributor_wallet);
+router.get("/distributors/:id/wallet/ledger", admin_route_protector, list_admin_distributor_wallet_ledger);
+router.get("/retailers/:id/wallet", admin_route_protector, get_admin_retailer_wallet);
+router.get("/retailers/:id/wallet/ledger", admin_route_protector, list_admin_retailer_wallet_ledger);
+
+router.get("/distributors/:id/commissions/history", admin_route_protector, list_admin_distributor_commission_history);
+router.get("/distributors/:id/commissions", admin_route_protector, list_distributor_commission_slabs);
+router.get("/retailers/:id/commissions/history", admin_route_protector, list_admin_retailer_commission_history);
+router.get("/retailers/:id/commissions", admin_route_protector, list_retailer_commission_slabs);
+
+router.get("/operators", admin_route_protector, list_admin_operators);
+router.get("/operators/:id", admin_route_protector, get_operator);
+router.get("/circles", admin_route_protector, list_admin_circles);
+router.get("/circles/:id", admin_route_protector, get_circle);
+router.get("/plans", admin_route_protector, list_admin_plans);
+router.get("/plans/:id", admin_route_protector, get_plan);
+
+router.get("/distributors", admin_route_protector, list_distributors);
+router.get("/distributors/:id", admin_route_protector, get_distributor);
+router.get("/retailers", admin_route_protector, list_admin_retailers);
+router.post("/retailers", admin_route_protector, active_admin, create_admin_retailer);
+router.get("/retailers/:id", admin_route_protector, get_admin_retailer);
+router.patch(
+  "/retailers/:id/status",
+  admin_route_protector,
+  active_admin,
+  update_admin_retailer_status,
+);
+
+router.use("/retailer-update-requests", admin_route_protector, active_admin);
+router.get("/retailer-update-requests", list_admin_retailer_update_requests);
+router.get("/retailer-update-requests/:id", get_admin_retailer_update_request);
+router.patch("/retailer-update-requests/:id/approve", approve_admin_retailer_update_request);
+router.patch("/retailer-update-requests/:id/reject", reject_admin_retailer_update_request);
+
+router.get("/faqs", admin_route_protector, list_admin_faqs);
+router.get("/privacy-policies", admin_route_protector, list_admin_privacy_policies);
+router.get("/company-details", admin_route_protector, list_admin_company_details);
+router.get("/team-contacts", admin_route_protector, list_admin_team_contacts);
+router.get("/developer-details", admin_route_protector, list_admin_developer_details);
+
+router.patch("/bank-accounts/:id/status", admin_route_protector, active_admin, update_bank_account_status);
+router.get("/bank-accounts", admin_route_protector, list_admin_bank_accounts);
+router.get("/bank-accounts/:id", admin_route_protector, active_admin, get_admin_bank_account);
+router.get("/withdrawals", admin_route_protector, active_admin, list_withdrawals);
+router.get("/withdrawals/:id", admin_route_protector, active_admin, get_withdrawal);
+router.patch(
+  "/withdrawals/:id/status",
+  admin_route_protector,
+  update_withdrawal_status,
+);
+
+router.get("/distributor-commissions", admin_route_protector, active_admin, list_all_distributor_commission_slabs);
+router.get("/retailer-commissions", admin_route_protector, active_admin, list_all_retailer_commission_slabs);
+router.post("/retailers/:id/commissions", admin_route_protector, active_admin, create_retailer_commission_slab);
+router.patch("/retailers/:id/commissions/:operator_id", admin_route_protector, active_admin, update_retailer_commission_slab);
+
+router.post(
+  "/distributors/:id/commissions",
+  admin_route_protector,
+  create_distributor_commission_slab,
+);
+router.patch(
+  "/distributors/:id/commissions/:operator_id",
+  admin_route_protector,
+  update_distributor_commission_slab,
+);
+router.delete(
+  "/distributors/:id/commissions/:operator_id",
+  admin_route_protector,
+  delete_distributor_commission_slab,
+);
+
+router.post("/operators", admin_route_protector, create_operator);
+router.put("/operators/:id", admin_route_protector, update_operator);
+router.delete("/operators/:id", admin_route_protector, delete_operator);
+router.post("/circles", admin_route_protector, create_circle);
+router.put("/circles/:id", admin_route_protector, update_circle);
+router.delete("/circles/:id", admin_route_protector, delete_circle);
+router.post("/plans", admin_route_protector, create_plan);
+router.put("/plans/:id", admin_route_protector, update_plan);
+router.delete("/plans/:id", admin_route_protector, delete_plan);
+
+router.post("/faqs", admin_route_protector, create_faq);
+router.put("/faqs/:id", admin_route_protector, update_faq);
+router.delete("/faqs/:id", admin_route_protector, delete_faq);
+router.post("/privacy-policies", admin_route_protector, create_privacy_policy);
+router.put("/privacy-policies/:id", admin_route_protector, update_privacy_policy);
+router.delete("/privacy-policies/:id", admin_route_protector, delete_privacy_policy);
+router.post("/company-details", admin_route_protector, create_company_details);
+router.put("/company-details/:id", admin_route_protector, update_company_details);
+router.delete("/company-details/:id", admin_route_protector, delete_company_details);
+router.post("/team-contacts", admin_route_protector, create_team_contact);
+router.put("/team-contacts/:id", admin_route_protector, update_team_contact);
+router.delete("/team-contacts/:id", admin_route_protector, delete_team_contact);
+router.post("/developer-details", admin_route_protector, create_developer_details);
+router.put("/developer-details/:id", admin_route_protector, update_developer_details);
+router.delete("/developer-details/:id", admin_route_protector, delete_developer_details);
 
 export default router;
