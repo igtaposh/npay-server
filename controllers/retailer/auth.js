@@ -7,27 +7,25 @@ import { sent_phone_otp } from "../../utils/sent_phone_otp.js";
 import { encrypt, decrypt } from "../../utils/crypto.js";
 
 export const retailer_login = async (req, res) => {
-  const { email, password } = req.body ?? {};
+  const { phone, password } = req.body ?? {};
 
   try {
     if (
-      typeof email !== "string" ||
-      email.trim().length > 255 ||
-      email.includes("\u0000") ||
-      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ||
+      typeof phone !== "string" ||
+      !/^[6-9]\d{9}$/.test(phone.trim()) ||
       typeof password !== "string" ||
       password.length === 0 ||
       Buffer.byteLength(password, "utf8") > 72
     ) {
       return res.status(400).json({
         success: false,
-        message: "Please enter a valid email ID and password.",
+        message: "Please enter a valid phone number and password.",
       });
     }
 
     const { rows } = await pool.query(
-      `SELECT * FROM retailers WHERE LOWER(email) = $1`,
-      [email.trim().toLowerCase()],
+      `SELECT * FROM retailers WHERE phone = $1`,
+      [phone.trim()],
     );
 
     const retailer = rows[0];
@@ -35,7 +33,7 @@ export const retailer_login = async (req, res) => {
     if (rows.length !== 1 || !retailer.password_hash) {
       return res.status(401).json({
         success: false,
-        message: "Invalid email or password.",
+        message: "Invalid phone number or password.",
       });
     }
 
@@ -69,10 +67,10 @@ export const retailer_login = async (req, res) => {
              login_locked_until = CASE WHEN login_locked_until <= NOW() THEN NULL
              WHEN failed_login_attempts + 1 >= 4 THEN NOW() + INTERVAL '30 minutes' END,
              updated_at = NOW()
-         WHERE id = $1 AND status = 'active' AND password_hash = $2 AND email = $3
+         WHERE id = $1 AND status = 'active' AND password_hash = $2 AND phone = $3
            AND (login_locked_until IS NULL OR login_locked_until <= NOW())
          RETURNING failed_login_attempts, login_locked_until`,
-        [retailer.id, retailer.password_hash, retailer.email],
+        [retailer.id, retailer.password_hash, retailer.phone],
       );
 
       if (!attempts[0] || attempts[0].login_locked_until) {
@@ -84,7 +82,7 @@ export const retailer_login = async (req, res) => {
 
       return res.status(401).json({
         success: false,
-        message: `Invalid email or password. You have ${4 - attempts[0].failed_login_attempts} attempts left.`,
+        message: `Invalid phone number or password. You have ${4 - attempts[0].failed_login_attempts} attempts left.`,
       });
     }
 
@@ -92,10 +90,10 @@ export const retailer_login = async (req, res) => {
       `UPDATE retailers
        SET last_login_at = NOW(), updated_at = NOW(),
            login_locked_until = NULL, failed_login_attempts = 0
-       WHERE id = $1 AND status = 'active' AND password_hash = $2 AND email = $3
+       WHERE id = $1 AND status = 'active' AND password_hash = $2 AND phone = $3
          AND (login_locked_until IS NULL OR login_locked_until <= NOW())
        RETURNING credentials_changed_at::text, is_email_verified, is_phone_verified`,
-      [retailer.id, retailer.password_hash, retailer.email],
+      [retailer.id, retailer.password_hash, retailer.phone],
     );
 
     if (!logged_in[0]) {
@@ -118,6 +116,16 @@ export const retailer_login = async (req, res) => {
       process.env.JWT_SECRET,
       { expiresIn: "1d" },
     );
+
+    // The native app stores the same JWT in its device keychain.
+    if (req.body?.session_transport === "bearer") {
+      res.set("Cache-Control", "no-store");
+      return res.status(200).json({
+        success: true,
+        message: "Logged in successfully.",
+        data: { ...data, token },
+      });
+    }
 
     res.cookie("token", token, {
       httpOnly: true,

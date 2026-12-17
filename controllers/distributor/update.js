@@ -14,7 +14,6 @@ export const create_distributor_update_request = async (req, res) => {
     adhar: 12,
     gst: 15,
     distributor_image_link: 2048,
-    distributor_slug: 100,
   };
 
   if (
@@ -36,7 +35,7 @@ export const create_distributor_update_request = async (req, res) => {
         message: `Profile field cannot be changed: ${field}.`,
       });
     }
-    if (value === null && (field === "gst")) {
+    if (value === null && field === "gst") {
       continue;
     }
     if (
@@ -57,9 +56,10 @@ export const create_distributor_update_request = async (req, res) => {
       (field === "phone" && !/^[6-9]\d{9}$/.test(text)) ||
       (field === "pan" && !/^[A-Z]{5}\d{4}[A-Z]$/i.test(text)) ||
       (field === "adhar" && !/^\d{12}$/.test(text)) ||
-      (field === "gst" && !/^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$/i.test(text)) ||
-      (field === "distributor_slug" && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(text)) ||
-      (field === "distributor_image_link" && !/^https?:\/\/[^\s/]+(?:\/[^\s]*)?$/i.test(text))
+      (field === "gst" &&
+        !/^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$/i.test(text)) ||
+      (field === "distributor_image_link" &&
+        !/^https?:\/\/[^\s/]+(?:\/[^\s]*)?$/i.test(text))
     ) {
       return res.status(400).json({
         success: false,
@@ -126,8 +126,9 @@ export const create_distributor_update_request = async (req, res) => {
         });
       }
 
-      const is_match_password = distributor.password_hash &&
-        await bcrypt.compare(password, distributor.password_hash);
+      const is_match_password =
+        distributor.password_hash &&
+        (await bcrypt.compare(password, distributor.password_hash));
 
       if (!is_match_password) {
         await client.query("ROLLBACK");
@@ -145,16 +146,16 @@ export const create_distributor_update_request = async (req, res) => {
            WHEN pan = $3 THEN 'pan'
            WHEN adhar = $4 THEN 'adhar'
            WHEN gst = $5 THEN 'gst'
-           WHEN distributor_slug = $6 THEN 'distributor_slug'
+           
          END AS field
        FROM distributors
-       WHERE id <> $7
+       WHERE id <> $6
          AND (LOWER(email) = $1
            OR phone = $2
            OR pan = $3
            OR adhar = $4
            OR gst = $5
-           OR distributor_slug = $6)
+           
        LIMIT 1`,
       [
         changes.email,
@@ -162,7 +163,6 @@ export const create_distributor_update_request = async (req, res) => {
         changes.pan,
         changes.adhar,
         changes.gst,
-        changes.distributor_slug,
         distributor.id,
       ],
     );
@@ -273,8 +273,9 @@ export const change_distributor_email = async (req, res) => {
       });
     }
 
-    const is_match_password = distributor.password_hash &&
-      await bcrypt.compare(password, distributor.password_hash);
+    const is_match_password =
+      distributor.password_hash &&
+      (await bcrypt.compare(password, distributor.password_hash));
 
     if (!is_match_password) {
       await client.query("ROLLBACK");
@@ -350,7 +351,10 @@ export const view_distributor_update_request = async (req, res) => {
     });
   }
 
-  if (status !== undefined && !["pending", "accepted", "rejected", "cancelled"].includes(status)) {
+  if (
+    status !== undefined &&
+    !["pending", "accepted", "rejected", "cancelled"].includes(status)
+  ) {
     return res.status(400).json({
       success: false,
       message: "Invalid request status.",
@@ -389,7 +393,10 @@ export const view_distributor_update_request = async (req, res) => {
 export const list_distributor_update_requests = async (req, res) => {
   const { status } = req.query;
 
-  if (status !== undefined && !["pending", "accepted", "rejected", "cancelled"].includes(status)) {
+  if (
+    status !== undefined &&
+    !["pending", "accepted", "rejected", "cancelled"].includes(status)
+  ) {
     return res.status(400).json({
       success: false,
       message: "Invalid request status.",

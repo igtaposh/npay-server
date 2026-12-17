@@ -1,5 +1,6 @@
 import { pool } from "../../config/db.js";
 import bcrypt from "bcrypt";
+import { generate_slug } from "../../utils/generate_slug.js";
 
 export const create_distributor = async (req, res) => {
   const {
@@ -12,7 +13,6 @@ export const create_distributor = async (req, res) => {
     adhar,
     gst,
     distributor_image_link,
-    distributor_slug,
     password,
   } = req.body ?? {};
 
@@ -110,17 +110,6 @@ export const create_distributor = async (req, res) => {
     }
 
     if (
-      typeof distributor_slug !== "string" ||
-      distributor_slug.trim().length > 100 ||
-      !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(distributor_slug.trim())
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid distributor slug.",
-      });
-    }
-
-    if (
       typeof password !== "string" ||
       !/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9\s])\S{8,72}$/.test(
         password,
@@ -162,6 +151,8 @@ export const create_distributor = async (req, res) => {
 
     const password_hash = await bcrypt.hash(password, 12);
 
+    const slug = await generate_slug(distributor_name, "distributor");
+
     client = await pool.connect();
     await client.query("BEGIN");
 
@@ -182,7 +173,7 @@ export const create_distributor = async (req, res) => {
         adhar.trim(),
         gst?.trim().toUpperCase() ?? null,
         distributor_image_link.trim(),
-        distributor_slug.trim(),
+        slug,
         password_hash,
       ],
     );
@@ -528,14 +519,21 @@ export const list_admin_bank_accounts = async (req, res) => {
   const { distributor_id, status, page = "1", limit = "25" } = req.query;
 
   try {
-    if (distributor_id !== undefined && (typeof distributor_id !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(distributor_id))) {
+    if (
+      distributor_id !== undefined &&
+      (typeof distributor_id !== "string" ||
+        !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(distributor_id))
+    ) {
       return res.status(400).json({
         success: false,
         message: "Invalid distributor ID.",
       });
     }
 
-    if (status !== undefined && !["pending", "verified", "rejected"].includes(status)) {
+    if (
+      status !== undefined &&
+      !["pending", "verified", "rejected"].includes(status)
+    ) {
       return res.status(400).json({
         success: false,
         message: "Invalid status.",
@@ -543,8 +541,10 @@ export const list_admin_bank_accounts = async (req, res) => {
     }
 
     if (
-      typeof page !== "string" || !/^[1-9]\d{0,5}$/.test(page) ||
-      typeof limit !== "string" || !/^[1-9]\d?$|^100$/.test(limit)
+      typeof page !== "string" ||
+      !/^[1-9]\d{0,5}$/.test(page) ||
+      typeof limit !== "string" ||
+      !/^[1-9]\d?$|^100$/.test(limit)
     ) {
       return res.status(400).json({
         success: false,
@@ -644,20 +644,28 @@ export const update_withdrawal_status = async (req, res) => {
 
     if (withdrawal.rowCount === 0) {
       await client.query("ROLLBACK");
-      return res.status(404).json({ success: false, message: "Withdrawal request not found." });
+      return res
+        .status(404)
+        .json({ success: false, message: "Withdrawal request not found." });
     }
 
     const request = withdrawal.rows[0];
 
     if (request.status !== "pending") {
       await client.query("ROLLBACK");
-      return res.status(409).json({ success: false, message: "Withdrawal request has already been reviewed." });
+      return res.status(409).json({
+        success: false,
+        message: "Withdrawal request has already been reviewed.",
+      });
     }
 
     if (status === "successfull") {
       if (request.amount === null) {
         await client.query("ROLLBACK");
-        return res.status(409).json({ success: false, message: "This withdrawal has no recorded amount." });
+        return res.status(409).json({
+          success: false,
+          message: "This withdrawal has no recorded amount.",
+        });
       }
 
       const account = await client.query(
@@ -668,7 +676,10 @@ export const update_withdrawal_status = async (req, res) => {
 
       if (account.rowCount === 0) {
         await client.query("ROLLBACK");
-        return res.status(409).json({ success: false, message: "The bank account must be verified." });
+        return res.status(409).json({
+          success: false,
+          message: "The bank account must be verified.",
+        });
       }
 
       // PostgreSQL subtracts the exact decimal amount and rejects insufficient funds.
@@ -682,7 +693,9 @@ export const update_withdrawal_status = async (req, res) => {
 
       if (wallet.rowCount === 0) {
         await client.query("ROLLBACK");
-        return res.status(409).json({ success: false, message: "Insufficient wallet balance." });
+        return res
+          .status(409)
+          .json({ success: false, message: "Insufficient wallet balance." });
       }
 
       await client.query(
@@ -690,8 +703,11 @@ export const update_withdrawal_status = async (req, res) => {
          (distributor_id, type, purpose, amount, opening_balance, closing_balance, description)
          VALUES ($1, 'debit', 'withdrawal', $2, $3, $4, $5)`,
         [
-          request.distributor_id, request.amount, wallet.rows[0].opening_balance,
-          wallet.rows[0].closing_balance, `Withdrawal request ${id}`,
+          request.distributor_id,
+          request.amount,
+          wallet.rows[0].opening_balance,
+          wallet.rows[0].closing_balance,
+          `Withdrawal request ${id}`,
         ],
       );
     }
@@ -730,7 +746,10 @@ export const list_distributors = async (req, res) => {
   const { status, page = "1", limit = "25" } = req.query;
 
   try {
-    if (status !== undefined && !["pending", "active", "suspended", "closed"].includes(status)) {
+    if (
+      status !== undefined &&
+      !["pending", "active", "suspended", "closed"].includes(status)
+    ) {
       return res.status(400).json({
         success: false,
         message: "Invalid account status.",
@@ -738,8 +757,10 @@ export const list_distributors = async (req, res) => {
     }
 
     if (
-      typeof page !== "string" || !/^[1-9]\d{0,5}$/.test(page) ||
-      typeof limit !== "string" || !/^[1-9]\d?$|^100$/.test(limit)
+      typeof page !== "string" ||
+      !/^[1-9]\d{0,5}$/.test(page) ||
+      typeof limit !== "string" ||
+      !/^[1-9]\d?$|^100$/.test(limit)
     ) {
       return res.status(400).json({
         success: false,
@@ -749,10 +770,9 @@ export const list_distributors = async (req, res) => {
 
     const offset = (Number(page) - 1) * Number(limit);
 
-    const admin = await pool.query(
-      `SELECT id FROM admins WHERE id = $1`,
-      [req.admin.id],
-    );
+    const admin = await pool.query(`SELECT id FROM admins WHERE id = $1`, [
+      req.admin.id,
+    ]);
 
     if (admin.rowCount === 0) {
       return res.status(403).json({
@@ -794,10 +814,9 @@ export const get_distributor = async (req, res) => {
       });
     }
 
-    const admin = await pool.query(
-      `SELECT id FROM admins WHERE id = $1`,
-      [req.admin.id],
-    );
+    const admin = await pool.query(`SELECT id FROM admins WHERE id = $1`, [
+      req.admin.id,
+    ]);
 
     if (admin.rowCount === 0) {
       return res.status(403).json({
@@ -836,7 +855,10 @@ export const get_distributor = async (req, res) => {
 export const list_distributor_update_requests_for_review = async (req, res) => {
   const { status } = req.query;
 
-  if (status !== undefined && !["pending", "accepted", "rejected", "cancelled"].includes(status)) {
+  if (
+    status !== undefined &&
+    !["pending", "accepted", "rejected", "cancelled"].includes(status)
+  ) {
     return res.status(400).json({
       success: false,
       message: "Invalid request status.",
@@ -875,7 +897,10 @@ export const view_distributor_update_request_for_review = async (req, res) => {
     });
   }
 
-  if (status !== undefined && !["pending", "accepted", "rejected", "cancelled"].includes(status)) {
+  if (
+    status !== undefined &&
+    !["pending", "accepted", "rejected", "cancelled"].includes(status)
+  ) {
     return res.status(400).json({
       success: false,
       message: "Invalid request status.",
@@ -923,7 +948,9 @@ export const approve_distributor_update_request = async (req, res) => {
 
   if (
     remark !== undefined &&
-    (typeof remark !== "string" || remark.length > 2000 || remark.includes("\u0000"))
+    (typeof remark !== "string" ||
+      remark.length > 2000 ||
+      remark.includes("\u0000"))
   ) {
     return res.status(400).json({
       success: false,
@@ -975,7 +1002,6 @@ export const approve_distributor_update_request = async (req, res) => {
       adhar: 12,
       gst: 15,
       distributor_image_link: 2048,
-      distributor_slug: 100,
     };
 
     if (
@@ -987,7 +1013,8 @@ export const approve_distributor_update_request = async (req, res) => {
       await client.query("ROLLBACK");
       return res.status(400).json({
         success: false,
-        message: "Please provide requested_data with at least one profile field.",
+        message:
+          "Please provide requested_data with at least one profile field.",
       });
     }
 
@@ -999,7 +1026,7 @@ export const approve_distributor_update_request = async (req, res) => {
           message: `Profile field cannot be changed: ${field}.`,
         });
       }
-      if (value === null && (field === "gst")) {
+      if (value === null && field === "gst") {
         continue;
       }
       if (
@@ -1021,9 +1048,10 @@ export const approve_distributor_update_request = async (req, res) => {
         (field === "phone" && !/^[6-9]\d{9}$/.test(text)) ||
         (field === "pan" && !/^[A-Z]{5}\d{4}[A-Z]$/i.test(text)) ||
         (field === "adhar" && !/^\d{12}$/.test(text)) ||
-        (field === "gst" && !/^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$/i.test(text)) ||
-        (field === "distributor_slug" && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(text)) ||
-        (field === "distributor_image_link" && !/^https?:\/\/[^\s/]+(?:\/[^\s]*)?$/i.test(text))
+        (field === "gst" &&
+          !/^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$/i.test(text)) ||
+        (field === "distributor_image_link" &&
+          !/^https?:\/\/[^\s/]+(?:\/[^\s]*)?$/i.test(text))
       ) {
         await client.query("ROLLBACK");
         return res.status(400).json({
@@ -1034,9 +1062,11 @@ export const approve_distributor_update_request = async (req, res) => {
     }
 
     const email_changed =
-      requested_data.email !== undefined && requested_data.email !== request.email;
+      requested_data.email !== undefined &&
+      requested_data.email !== request.email;
     const phone_changed =
-      requested_data.phone !== undefined && requested_data.phone !== request.phone;
+      requested_data.phone !== undefined &&
+      requested_data.phone !== request.phone;
 
     if (email_changed) {
       const existing_email = await client.query(
@@ -1062,6 +1092,11 @@ export const approve_distributor_update_request = async (req, res) => {
 
     // COALESCE keeps the old value when a field was omitted.
     // The CASE for nullable fields lets an explicit null clear the old value.
+
+    const slug = await generate_slug(
+      requested_data.distributor_name,
+      "distributor",
+    );
     await client.query(
       `UPDATE distributors
        SET distributor_name = COALESCE($1, distributor_name),
@@ -1073,7 +1108,7 @@ export const approve_distributor_update_request = async (req, res) => {
            adhar = COALESCE($7, adhar),
            gst = CASE WHEN $8 THEN $9 ELSE gst END,
            distributor_image_link = COALESCE($10, distributor_image_link),
-           distributor_slug = COALESCE($11, distributor_slug),
+           distributor_slug = COALESCE($11, distributor_name),
            is_email_verified = CASE WHEN $12 THEN FALSE ELSE is_email_verified END,
            is_phone_verified = CASE WHEN $13 THEN FALSE ELSE is_phone_verified END,
            credentials_changed_at = CASE
@@ -1093,7 +1128,7 @@ export const approve_distributor_update_request = async (req, res) => {
         Object.hasOwn(requested_data, "gst"),
         requested_data.gst,
         requested_data.distributor_image_link,
-        requested_data.distributor_slug,
+        slug,
         email_changed,
         phone_changed,
         request.distributor_id,
@@ -1149,7 +1184,9 @@ export const reject_distributor_update_request = async (req, res) => {
 
   if (
     remark !== undefined &&
-    (typeof remark !== "string" || remark.length > 2000 || remark.includes("\u0000"))
+    (typeof remark !== "string" ||
+      remark.length > 2000 ||
+      remark.includes("\u0000"))
   ) {
     return res.status(400).json({
       success: false,

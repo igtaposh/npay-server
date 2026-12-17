@@ -1,5 +1,6 @@
 import { pool } from "../../config/db.js";
 import bcrypt from "bcrypt";
+import { generate_slug } from "../../utils/generate_slug.js";
 
 export const list_admin_retailers = async (req, res) => {
   const { status, page = "1", limit = "25" } = req.query;
@@ -297,7 +298,6 @@ export const approve_admin_retailer_update_request = async (req, res) => {
       adhar: 12,
       gst: 15,
       retailer_image_link: 2048,
-      retailer_slug: 100,
     };
 
     if (
@@ -349,8 +349,6 @@ export const approve_admin_retailer_update_request = async (req, res) => {
         (field === "adhar" && !/^\d{12}$/.test(text)) ||
         (field === "gst" &&
           !/^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$/i.test(text)) ||
-        (field === "retailer_slug" &&
-          !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(text)) ||
         (field === "retailer_image_link" &&
           !/^https?:\/\/[^\s/]+(?:\/[^\s]*)?$/i.test(text))
       ) {
@@ -393,6 +391,8 @@ export const approve_admin_retailer_update_request = async (req, res) => {
 
     // COALESCE keeps the old value when a field was omitted.
     // The CASE for nullable fields lets an explicit null clear the old value.
+
+    const slug = await generate_slug(requested_data.name, "retailer");
     await client.query(
       `UPDATE retailers
        SET name = COALESCE($1, name),
@@ -404,7 +404,7 @@ export const approve_admin_retailer_update_request = async (req, res) => {
            adhar = COALESCE($7, adhar),
            gst = CASE WHEN $8 THEN $9 ELSE gst END,
            retailer_image_link = CASE WHEN $10 THEN $11 ELSE retailer_image_link END,
-           retailer_slug = COALESCE($12, retailer_slug),
+           retailer_slug = COALESCE($12, name),
            is_email_verified = CASE WHEN $13 THEN FALSE ELSE is_email_verified END,
            is_phone_verified = CASE WHEN $14 THEN FALSE ELSE is_phone_verified END,
            credentials_changed_at = CASE
@@ -425,7 +425,7 @@ export const approve_admin_retailer_update_request = async (req, res) => {
         requested_data.gst,
         Object.hasOwn(requested_data, "retailer_image_link"),
         requested_data.retailer_image_link,
-        requested_data.retailer_slug,
+        slug,
         email_changed,
         phone_changed,
         request.retailer_id,
@@ -552,7 +552,6 @@ export const create_admin_retailer = async (req, res) => {
     adhar,
     gst,
     retailer_image_link,
-    retailer_slug,
     password,
   } = req.body ?? {};
 
@@ -661,17 +660,6 @@ export const create_admin_retailer = async (req, res) => {
     }
 
     if (
-      typeof retailer_slug !== "string" ||
-      retailer_slug.trim().length > 100 ||
-      !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(retailer_slug.trim())
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid retailer slug.",
-      });
-    }
-
-    if (
       typeof password !== "string" ||
       !/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9\s])\S{8,72}$/.test(
         password,
@@ -719,6 +707,8 @@ export const create_admin_retailer = async (req, res) => {
       });
     }
 
+    const slug = await generate_slug(name, "retailer");
+
     const retailer = await client.query(
       `INSERT INTO retailers (
          name, business_name, phone, email, business_address,
@@ -736,7 +726,7 @@ export const create_admin_retailer = async (req, res) => {
         adhar.trim(),
         gst?.trim().toUpperCase() ?? null,
         retailer_image_link?.trim() ?? null,
-        retailer_slug.trim(),
+        slug,
         password_hash,
         distributor_id,
       ],

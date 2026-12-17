@@ -12,7 +12,6 @@ export const create_retailer = async (req, res) => {
     adhar,
     gst,
     retailer_image_link,
-    retailer_slug,
     password,
   } = req.body ?? {};
 
@@ -111,17 +110,6 @@ export const create_retailer = async (req, res) => {
     }
 
     if (
-      typeof retailer_slug !== "string" ||
-      retailer_slug.trim().length > 100 ||
-      !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(retailer_slug.trim())
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid retailer slug.",
-      });
-    }
-
-    if (
       typeof password !== "string" ||
       !/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9\s])\S{8,72}$/.test(
         password,
@@ -172,7 +160,7 @@ export const create_retailer = async (req, res) => {
         message: "Permission denied.",
       });
     }
-
+    const slug = await generate_slug(name, "retailer");
     const retailer = await client.query(
       `INSERT INTO retailers (
          name, business_name, phone, email, business_address,
@@ -190,7 +178,7 @@ export const create_retailer = async (req, res) => {
         adhar.trim(),
         gst?.trim().toUpperCase() ?? null,
         retailer_image_link?.trim() ?? null,
-        retailer_slug.trim(),
+        slug,
         password_hash,
         req.distributor.id,
       ],

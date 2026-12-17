@@ -14,7 +14,6 @@ export const create_retailer_update_request = async (req, res) => {
     adhar: 12,
     gst: 15,
     retailer_image_link: 2048,
-    retailer_slug: 100,
   };
 
   if (
@@ -36,7 +35,10 @@ export const create_retailer_update_request = async (req, res) => {
         message: `Profile field cannot be changed: ${field}.`,
       });
     }
-    if (value === null && (field === "gst" || field === "retailer_image_link")) {
+    if (
+      value === null &&
+      (field === "gst" || field === "retailer_image_link")
+    ) {
       continue;
     }
     if (
@@ -57,9 +59,10 @@ export const create_retailer_update_request = async (req, res) => {
       (field === "phone" && !/^[6-9]\d{9}$/.test(text)) ||
       (field === "pan" && !/^[A-Z]{5}\d{4}[A-Z]$/i.test(text)) ||
       (field === "adhar" && !/^\d{12}$/.test(text)) ||
-      (field === "gst" && !/^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$/i.test(text)) ||
-      (field === "retailer_slug" && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(text)) ||
-      (field === "retailer_image_link" && !/^https?:\/\/[^\s/]+(?:\/[^\s]*)?$/i.test(text))
+      (field === "gst" &&
+        !/^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$/i.test(text)) ||
+      (field === "retailer_image_link" &&
+        !/^https?:\/\/[^\s/]+(?:\/[^\s]*)?$/i.test(text))
     ) {
       return res.status(400).json({
         success: false,
@@ -126,8 +129,9 @@ export const create_retailer_update_request = async (req, res) => {
         });
       }
 
-      const is_match_password = retailer.password_hash &&
-        await bcrypt.compare(password, retailer.password_hash);
+      const is_match_password =
+        retailer.password_hash &&
+        (await bcrypt.compare(password, retailer.password_hash));
 
       if (!is_match_password) {
         await client.query("ROLLBACK");
@@ -145,16 +149,14 @@ export const create_retailer_update_request = async (req, res) => {
            WHEN pan = $3 THEN 'pan'
            WHEN adhar = $4 THEN 'adhar'
            WHEN gst = $5 THEN 'gst'
-           WHEN retailer_slug = $6 THEN 'retailer_slug'
          END AS field
        FROM retailers
-       WHERE id <> $7
+       WHERE id <> $6
          AND (LOWER(email) = $1
            OR phone = $2
            OR pan = $3
            OR adhar = $4
            OR gst = $5
-           OR retailer_slug = $6)
        LIMIT 1`,
       [
         changes.email,
@@ -162,7 +164,6 @@ export const create_retailer_update_request = async (req, res) => {
         changes.pan,
         changes.adhar,
         changes.gst,
-        changes.retailer_slug,
         retailer.id,
       ],
     );
@@ -273,8 +274,9 @@ export const change_retailer_email = async (req, res) => {
       });
     }
 
-    const is_match_password = retailer.password_hash &&
-      await bcrypt.compare(password, retailer.password_hash);
+    const is_match_password =
+      retailer.password_hash &&
+      (await bcrypt.compare(password, retailer.password_hash));
 
     if (!is_match_password) {
       await client.query("ROLLBACK");
@@ -342,7 +344,10 @@ export const change_retailer_email = async (req, res) => {
 export const list_retailer_update_requests = async (req, res) => {
   const { status } = req.query;
 
-  if (status !== undefined && !["pending", "accepted", "rejected"].includes(status)) {
+  if (
+    status !== undefined &&
+    !["pending", "accepted", "rejected"].includes(status)
+  ) {
     return res.status(400).json({
       success: false,
       message: "Invalid request status.",
@@ -382,7 +387,10 @@ export const view_retailer_update_request = async (req, res) => {
     });
   }
 
-  if (status !== undefined && !["pending", "accepted", "rejected"].includes(status)) {
+  if (
+    status !== undefined &&
+    !["pending", "accepted", "rejected"].includes(status)
+  ) {
     return res.status(400).json({
       success: false,
       message: "Invalid request status.",
@@ -421,7 +429,10 @@ export const view_retailer_update_request = async (req, res) => {
 export const list_retailer_update_requests_for_review = async (req, res) => {
   const { status } = req.query;
 
-  if (status !== undefined && !["pending", "accepted", "rejected"].includes(status)) {
+  if (
+    status !== undefined &&
+    !["pending", "accepted", "rejected"].includes(status)
+  ) {
     return res.status(400).json({
       success: false,
       message: "Invalid request status.",
@@ -462,7 +473,10 @@ export const view_retailer_update_request_for_review = async (req, res) => {
     });
   }
 
-  if (status !== undefined && !["pending", "accepted", "rejected"].includes(status)) {
+  if (
+    status !== undefined &&
+    !["pending", "accepted", "rejected"].includes(status)
+  ) {
     return res.status(400).json({
       success: false,
       message: "Invalid request status.",
@@ -512,7 +526,9 @@ export const approve_retailer_update_request = async (req, res) => {
 
   if (
     remark !== undefined &&
-    (typeof remark !== "string" || remark.length > 2000 || remark.includes("\u0000"))
+    (typeof remark !== "string" ||
+      remark.length > 2000 ||
+      remark.includes("\u0000"))
   ) {
     return res.status(400).json({
       success: false,
@@ -576,7 +592,8 @@ export const approve_retailer_update_request = async (req, res) => {
       await client.query("ROLLBACK");
       return res.status(400).json({
         success: false,
-        message: "Please provide requested_data with at least one profile field.",
+        message:
+          "Please provide requested_data with at least one profile field.",
       });
     }
 
@@ -588,7 +605,10 @@ export const approve_retailer_update_request = async (req, res) => {
           message: `Profile field cannot be changed: ${field}.`,
         });
       }
-      if (value === null && (field === "gst" || field === "retailer_image_link")) {
+      if (
+        value === null &&
+        (field === "gst" || field === "retailer_image_link")
+      ) {
         continue;
       }
       if (
@@ -610,9 +630,12 @@ export const approve_retailer_update_request = async (req, res) => {
         (field === "phone" && !/^[6-9]\d{9}$/.test(text)) ||
         (field === "pan" && !/^[A-Z]{5}\d{4}[A-Z]$/i.test(text)) ||
         (field === "adhar" && !/^\d{12}$/.test(text)) ||
-        (field === "gst" && !/^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$/i.test(text)) ||
-        (field === "retailer_slug" && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(text)) ||
-        (field === "retailer_image_link" && !/^https?:\/\/[^\s/]+(?:\/[^\s]*)?$/i.test(text))
+        (field === "gst" &&
+          !/^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$/i.test(text)) ||
+        (field === "retailer_slug" &&
+          !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(text)) ||
+        (field === "retailer_image_link" &&
+          !/^https?:\/\/[^\s/]+(?:\/[^\s]*)?$/i.test(text))
       ) {
         await client.query("ROLLBACK");
         return res.status(400).json({
@@ -623,9 +646,11 @@ export const approve_retailer_update_request = async (req, res) => {
     }
 
     const email_changed =
-      requested_data.email !== undefined && requested_data.email !== request.email;
+      requested_data.email !== undefined &&
+      requested_data.email !== request.email;
     const phone_changed =
-      requested_data.phone !== undefined && requested_data.phone !== request.phone;
+      requested_data.phone !== undefined &&
+      requested_data.phone !== request.phone;
 
     if (email_changed) {
       const existing_email = await client.query(
@@ -739,7 +764,9 @@ export const reject_retailer_update_request = async (req, res) => {
 
   if (
     remark !== undefined &&
-    (typeof remark !== "string" || remark.length > 2000 || remark.includes("\u0000"))
+    (typeof remark !== "string" ||
+      remark.length > 2000 ||
+      remark.includes("\u0000"))
   ) {
     return res.status(400).json({
       success: false,

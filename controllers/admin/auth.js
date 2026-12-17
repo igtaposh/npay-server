@@ -342,6 +342,7 @@ export const verify_admin_reset_otp = async (req, res) => {
       encrypted_email,
     });
   } catch (error) {
+    console.log(error);
     return res.status(500).json({
       success: false,
       message: "Internal server error (500).",
@@ -454,8 +455,8 @@ export const sent_admin_verify_otp = async (req, res) => {
 
     const is_admin_exists = await pool.query(
       `SELECT id FROM admins
-       WHERE email = $1`,
-      [admin_email],
+       WHERE email = $1 AND id = $2 AND status = 'active'`,
+      [admin_email, req.admin.id],
     );
 
     if (is_admin_exists.rowCount === 0) {
@@ -520,8 +521,8 @@ export const verify_admin_email_otp = async (req, res) => {
 
     const is_admin_exists = await pool.query(
       `SELECT id FROM admins
-       WHERE email = $1`,
-      [admin_email],
+       WHERE email = $1 AND id = $2 AND status = 'active'`,
+      [admin_email, req.admin.id],
     );
 
     if (is_admin_exists.rowCount === 0) {
@@ -602,6 +603,119 @@ export const verify_admin_email_otp = async (req, res) => {
   }
 };
 
+export const get_admin_profile = async (req, res) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT id, name, email, phone, whatsapp, position, image_url, is_email_verified
+       FROM admins WHERE id = $1 AND status = 'active'`,
+      [req.admin.id],
+    );
+
+    if (!rows.length) {
+      return res.status(403).json({ success: false, message: "Active admin not found." });
+    }
+
+    res.set("Cache-Control", "no-store");
+    return res.json({ success: true, data: rows[0] });
+  } catch {
+    return res.status(500).json({ success: false, message: "Unable to load admin profile." });
+  }
+};
+
+export const update_admin_password = async (req, res) => {
+  const { new_password, old_password } = req.body;
+  const { id } = req.admin;
+
+  try {
+    if (
+      typeof new_password !== "string" ||
+      !/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9\s])\S{8,72}$/.test(
+        new_password,
+      ) ||
+      Buffer.byteLength(new_password, "utf8") > 72
+    ) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "New password must contain at least 8 characters, uppercase, lowercase, number and special character.",
+      });
+    }
+
+    if (typeof old_password !== "string" || !old_password || Buffer.byteLength(old_password, "utf8") > 72) {
+      return res.status(400).json({
+        success: false,
+        message: "Old password is required.",
+      });
+    }
+
+    if (new_password === old_password) {
+      return res.status(400).json({
+        success: false,
+        message: "New password and old password should be different.",
+      });
+    }
+
+    const is_admin_exists = await pool.query(
+      `SELECT id, password_hash FROM admins
+       WHERE id = $1 AND status = 'active'`,
+      [id],
+    );
+
+    if (is_admin_exists.rowCount === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Admin not found.",
+      });
+    }
+
+    const is_match = await bcrypt.compare(
+      old_password,
+      is_admin_exists.rows[0].password_hash,
+    );
+
+    if (!is_match) {
+      return res.status(403).json({
+        success: false,
+        message: "Incorrect Password.",
+      });
+    }
+
+    const new_password_hash = await bcrypt.hash(
+      new_password,
+      Number(process.env.SALT_ROUNDS),
+    );
+
+    const updated_admin = await pool.query(
+      `UPDATE admins SET
+        password_hash = $1,
+        credentials_changed_at = NOW(),
+        updated_at = NOW(),
+        failed_login_attempts = 0,
+        login_locked_until = NULL
+       WHERE id = $2 AND password_hash = $3 AND status = 'active'
+       RETURNING id`,
+      [new_password_hash, id, is_admin_exists.rows[0].password_hash],
+    );
+
+    if (updated_admin.rowCount === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Unable to update password.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Password updated successfully.",
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error (500).",
+    });
+  }
+};
+
 // Protected APIs
 
 export const update_admin = async (req, res) => {
@@ -644,7 +758,7 @@ export const update_admin = async (req, res) => {
     );
 
     if (!is_match_password) {
-      return res.status(401).json({
+      return res.status(403).json({
         success: false,
         message: "Incorrect current password.",
       });
@@ -678,14 +792,14 @@ export const update_admin = async (req, res) => {
       });
     }
 
-    if (phone != null && !/^[6-9]\d{9}$/.test(phone)) {
+    if (phone != null && phone !== "" && !/^[6-9]\d{9}$/.test(phone)) {
       return res.status(400).json({
         success: false,
         message: "Invalid phone number.",
       });
     }
 
-    if (whatsapp != null && !/^[6-9]\d{9}$/.test(whatsapp)) {
+    if (whatsapp != null && whatsapp !== "" && !/^[6-9]\d{9}$/.test(whatsapp)) {
       return res.status(400).json({
         success: false,
         message: "Invalid WhatsApp number.",
@@ -699,16 +813,25 @@ export const update_admin = async (req, res) => {
       });
     }
 
+    if (
+      (position != null && (typeof position !== "string" || !position.trim() || position.length > 100)) ||
+      (name != null && name.length > 200) ||
+      (image_url != null && image_url !== "" &&
+        (typeof image_url !== "string" || !/^https?:\/\/[^\s]+$/i.test(image_url)))
+    ) {
+      return res.status(400).json({ success: false, message: "Invalid profile details." });
+    }
+
     const new_password_hash =
       password_hash != null ? await bcrypt.hash(password_hash, 12) : null;
 
     const updated_admin = await pool.query(
       `UPDATE admins SET
         password_hash = COALESCE($1, password_hash),
-        image_url = COALESCE($2, image_url),
+        image_url = NULLIF(COALESCE($2, image_url), ''),
         position = COALESCE($3, position),
-        whatsapp = COALESCE($4, whatsapp),
-        phone = COALESCE($5, phone),
+        whatsapp = NULLIF(COALESCE($4, whatsapp), ''),
+        phone = NULLIF(COALESCE($5, phone), ''),
         name = COALESCE($6, name),
         updated_at = NOW(),
         credentials_changed_at = CASE
@@ -800,7 +923,7 @@ export const change_admin_email = async (req, res) => {
     );
 
     if (!is_match_password) {
-      return res.status(401).json({
+      return res.status(403).json({
         success: false,
         message: "Incorrect password.",
       });
