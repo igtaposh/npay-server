@@ -1,3 +1,7 @@
+import {
+  read_operator_logo,
+  read_profile_picture,
+} from "../../middlewares/profile_picture.js";
 import { Router } from "express";
 import { pool } from "../../config/db.js";
 import {
@@ -45,6 +49,7 @@ import {
   list_admin_operators,
   list_admin_circles,
   list_admin_plans,
+  fetch_plans,
 } from "../../controllers/admin/catalog.js";
 
 import {
@@ -126,11 +131,21 @@ router.post("/reset/password", reset_admin_password);
 router.get("/profile", admin_route_protector, get_admin_profile);
 router.post("/email/send/otp", admin_route_protector, sent_admin_verify_otp);
 router.post("/email/verify/otp", admin_route_protector, verify_admin_email_otp);
-router.post("/update/profile", admin_route_protector, update_admin);
+router.post(
+  "/update/profile",
+  admin_route_protector,
+  read_profile_picture,
+  update_admin,
+);
 router.post("/update/password", admin_route_protector, update_admin_password);
 router.post("/update/email", admin_route_protector, change_admin_email);
 
-router.post("/distributors", admin_route_protector, create_distributor);
+router.post(
+  "/distributors",
+  admin_route_protector,
+  read_profile_picture,
+  create_distributor,
+);
 router.patch(
   "/distributors/:id/status",
   admin_route_protector,
@@ -229,6 +244,7 @@ router.post(
   "/retailers",
   admin_route_protector,
   active_admin,
+  read_profile_picture,
   create_admin_retailer,
 );
 router.get("/retailers/:id", admin_route_protector, get_admin_retailer);
@@ -341,13 +357,24 @@ router.delete(
   delete_distributor_commission_slab,
 );
 
-router.post("/operators", admin_route_protector, create_operator);
-router.put("/operators/:id", admin_route_protector, update_operator);
+router.post(
+  "/operators",
+  admin_route_protector,
+  read_operator_logo,
+  create_operator,
+);
+router.put(
+  "/operators/:id",
+  admin_route_protector,
+  read_operator_logo,
+  update_operator,
+);
 router.delete("/operators/:id", admin_route_protector, delete_operator);
 router.post("/circles", admin_route_protector, create_circle);
 router.put("/circles/:id", admin_route_protector, update_circle);
 router.delete("/circles/:id", admin_route_protector, delete_circle);
 router.post("/plans", admin_route_protector, create_plan);
+router.post("/plans/sync", admin_route_protector, fetch_plans);
 router.put("/plans/:id", admin_route_protector, update_plan);
 router.delete("/plans/:id", admin_route_protector, delete_plan);
 
@@ -376,8 +403,18 @@ router.delete(
   admin_route_protector,
   delete_company_details,
 );
-router.post("/team-contacts", admin_route_protector, create_team_contact);
-router.put("/team-contacts/:id", admin_route_protector, update_team_contact);
+router.post(
+  "/team-contacts",
+  admin_route_protector,
+  read_profile_picture,
+  create_team_contact,
+);
+router.put(
+  "/team-contacts/:id",
+  admin_route_protector,
+  read_profile_picture,
+  update_team_contact,
+);
 router.delete("/team-contacts/:id", admin_route_protector, delete_team_contact);
 router.post(
   "/developer-details",

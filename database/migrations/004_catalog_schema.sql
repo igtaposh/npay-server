@@ -27,20 +27,15 @@ CREATE TABLE IF NOT EXISTS prepaid_plans (
     id UUID NOT NULL PRIMARY KEY DEFAULT gen_random_uuid(),
     operator_id UUID NOT NULL REFERENCES service_operators(id),
     circle_id UUID REFERENCES telecom_circles(id),
-    code VARCHAR(100) NOT NULL,
-    name VARCHAR(200) NOT NULL,
-    category VARCHAR(20) NOT NULL CHECK (category IN
-        ('popular', 'unlimited', 'data', 'talktime', 'isd', 'topup', 'dth', 'gift-code')),
+    category VARCHAR(20) NOT NULL ,
     amount NUMERIC(14,2) NOT NULL CHECK (amount > 0),
-    data_allowance VARCHAR(100),
     validity VARCHAR(100),
-    channels VARCHAR(100),
+    validity_days INTEGER,
     description TEXT,
-    tag VARCHAR(100),
     is_active BOOLEAN NOT NULL DEFAULT true,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    UNIQUE NULLS NOT DISTINCT (operator_id, circle_id, code),
+   
     UNIQUE (id, operator_id)
 );
 

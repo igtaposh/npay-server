@@ -1,3 +1,9 @@
+import { randomUUID } from "node:crypto";
+import {
+  PictureError,
+  upload_profile_picture,
+  delete_profile_picture,
+} from "../../utils/profile_picture.js";
 import { pool } from "../../config/db.js";
 import bcrypt from "bcrypt";
 import { generate_slug } from "../../utils/generate_slug.js";
@@ -17,6 +23,8 @@ export const create_distributor = async (req, res) => {
   } = req.body ?? {};
 
   let client;
+  let picture;
+  let committing = false;
 
   try {
     if (
@@ -98,14 +106,10 @@ export const create_distributor = async (req, res) => {
       });
     }
 
-    if (
-      typeof distributor_image_link !== "string" ||
-      distributor_image_link.includes("\u0000") ||
-      !/^https?:\/\/[^\s/]+(?:\/[^\s]*)?$/i.test(distributor_image_link.trim())
-    ) {
+    if (distributor_image_link !== undefined || !req.file) {
       return res.status(400).json({
         success: false,
-        message: "Invalid distributor image link.",
+        message: "Please upload a distributor photo instead of an image link.",
       });
     }
 
@@ -123,7 +127,7 @@ export const create_distributor = async (req, res) => {
       });
     }
 
-    const admin = await pool.query(`SELECT id FROM admins WHERE id = $1`, [
+    const admin = await pool.query(`SELECT id FROM admins WHERE id = $1 AND status = 'active'`, [
       req.admin.id,
     ]);
 
@@ -156,14 +160,23 @@ export const create_distributor = async (req, res) => {
     client = await pool.connect();
     await client.query("BEGIN");
 
+    const account_id = randomUUID();
+    if (req.file) {
+      picture = await upload_profile_picture(req.file, account_id, "distributor");
+    }
+
     const distributor = await client.query(
       `INSERT INTO distributors (
+         id, imagekit_file_id, avatar_thumbnail,
          distributor_name, business_name, phone, email, business_address,
          pan, adhar, gst, distributor_image_link, distributor_slug, password_hash
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
        RETURNING id, distributor_name, business_name, email, phone, status, updated_at`,
       [
+        account_id,
+        picture?.fileId,
+        picture?.thumbnail,
         distributor_name.trim(),
         business_name.trim(),
         distributor_phone,
@@ -172,7 +185,7 @@ export const create_distributor = async (req, res) => {
         pan.trim().toUpperCase(),
         adhar.trim(),
         gst?.trim().toUpperCase() ?? null,
-        distributor_image_link.trim(),
+        picture.url,
         slug,
         password_hash,
       ],
@@ -183,6 +196,7 @@ export const create_distributor = async (req, res) => {
       [distributor.rows[0].id],
     );
 
+    committing = true;
     await client.query("COMMIT");
 
     return res.status(201).json({
@@ -193,6 +207,14 @@ export const create_distributor = async (req, res) => {
   } catch (error) {
     if (client) {
       await client.query("ROLLBACK");
+    }
+
+    // A lost COMMIT response may still mean the account was saved.
+    if (picture && (!committing || error.severity === "ERROR")) {
+      await delete_profile_picture(picture.fileId);
+    }
+    if (error instanceof PictureError) {
+      return res.status(error.status).json({ success: false, message: error.message });
     }
 
     if (error.code === "23505") {
@@ -826,7 +848,7 @@ export const get_distributor = async (req, res) => {
     }
 
     const { rows } = await pool.query(
-      `SELECT id, distributor_name, distributor_slug, business_name, email, phone, status, created_at, updated_at, business_address, is_email_verified, is_phone_verified
+      `SELECT id, distributor_name, distributor_slug, business_name, email, phone, status, created_at, updated_at, business_address, is_email_verified, is_phone_verified, avatar_thumbnail
        FROM distributors
        WHERE id = $1`,
       [id],
@@ -1107,6 +1129,8 @@ export const approve_distributor_update_request = async (req, res) => {
            pan = COALESCE($6, pan),
            adhar = COALESCE($7, adhar),
            gst = CASE WHEN $8 THEN $9 ELSE gst END,
+           avatar_thumbnail = CASE WHEN $10::text IS NULL OR $10 = distributor_image_link THEN avatar_thumbnail END,
+           imagekit_file_id = CASE WHEN $10::text IS NULL OR $10 = distributor_image_link THEN imagekit_file_id END,
            distributor_image_link = COALESCE($10, distributor_image_link),
            distributor_slug = COALESCE($11, distributor_name),
            is_email_verified = CASE WHEN $12 THEN FALSE ELSE is_email_verified END,

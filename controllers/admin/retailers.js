@@ -1,3 +1,9 @@
+import { randomUUID } from "node:crypto";
+import {
+  PictureError,
+  upload_profile_picture,
+  delete_profile_picture,
+} from "../../utils/profile_picture.js";
 import { pool } from "../../config/db.js";
 import bcrypt from "bcrypt";
 import { generate_slug } from "../../utils/generate_slug.js";
@@ -86,7 +92,7 @@ export const get_admin_retailer = async (req, res) => {
     }
 
     const { rows } = await pool.query(
-      `SELECT id, name, retailer_slug, distributor_id, business_name, email, phone, status, created_at, updated_at, business_address, is_email_verified, is_phone_verified
+      `SELECT id, name, retailer_slug, distributor_id, business_name, email, phone, status, created_at, updated_at, business_address, is_email_verified, is_phone_verified, avatar_thumbnail
        FROM retailers
        WHERE id = $1`,
       [id],
@@ -403,6 +409,8 @@ export const approve_admin_retailer_update_request = async (req, res) => {
            pan = COALESCE($6, pan),
            adhar = COALESCE($7, adhar),
            gst = CASE WHEN $8 THEN $9 ELSE gst END,
+           avatar_thumbnail = CASE WHEN NOT $10 OR $11 = retailer_image_link THEN avatar_thumbnail END,
+           imagekit_file_id = CASE WHEN NOT $10 OR $11 = retailer_image_link THEN imagekit_file_id END,
            retailer_image_link = CASE WHEN $10 THEN $11 ELSE retailer_image_link END,
            retailer_slug = COALESCE($12, name),
            is_email_verified = CASE WHEN $13 THEN FALSE ELSE is_email_verified END,
@@ -556,6 +564,8 @@ export const create_admin_retailer = async (req, res) => {
   } = req.body ?? {};
 
   let client;
+  let picture;
+  let committing = false;
 
   try {
     if (
@@ -647,15 +657,10 @@ export const create_admin_retailer = async (req, res) => {
       });
     }
 
-    if (
-      retailer_image_link != null &&
-      (typeof retailer_image_link !== "string" ||
-        retailer_image_link.includes("\u0000") ||
-        !/^https?:\/\/[^\s/]+(?:\/[^\s]*)?$/i.test(retailer_image_link.trim()))
-    ) {
+    if (retailer_image_link !== undefined) {
       return res.status(400).json({
         success: false,
-        message: "Invalid retailer image link.",
+        message: "Please upload a retailer photo instead of an image link.",
       });
     }
 
@@ -690,6 +695,7 @@ export const create_admin_retailer = async (req, res) => {
 
     const password_hash = await bcrypt.hash(password, 12);
 
+    const slug = await generate_slug(name, "retailers");
     client = await pool.connect();
     await client.query("BEGIN");
 
@@ -707,16 +713,23 @@ export const create_admin_retailer = async (req, res) => {
       });
     }
 
-    const slug = await generate_slug(name, "retailer");
+    const account_id = randomUUID();
+    if (req.file) {
+      picture = await upload_profile_picture(req.file, account_id, "retailer");
+    }
 
     const retailer = await client.query(
       `INSERT INTO retailers (
+         id, imagekit_file_id, avatar_thumbnail,
          name, business_name, phone, email, business_address,
          pan, adhar, gst, retailer_image_link, retailer_slug, password_hash, distributor_id
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
        RETURNING id, name, business_name, email, phone, distributor_id, status, updated_at`,
       [
+        account_id,
+        picture?.fileId,
+        picture?.thumbnail,
         name.trim(),
         business_name.trim(),
         retailer_phone,
@@ -725,7 +738,7 @@ export const create_admin_retailer = async (req, res) => {
         pan.trim().toUpperCase(),
         adhar.trim(),
         gst?.trim().toUpperCase() ?? null,
-        retailer_image_link?.trim() ?? null,
+        picture?.url ?? null,
         slug,
         password_hash,
         distributor_id,
@@ -737,6 +750,7 @@ export const create_admin_retailer = async (req, res) => {
       [retailer.rows[0].id],
     );
 
+    committing = true;
     await client.query("COMMIT");
 
     return res.status(201).json({
@@ -749,13 +763,20 @@ export const create_admin_retailer = async (req, res) => {
       await client.query("ROLLBACK");
     }
 
+    // A lost COMMIT response may still mean the account was saved.
+    if (picture && (!committing || error.severity === "ERROR")) {
+      await delete_profile_picture(picture.fileId);
+    }
+    if (error instanceof PictureError) {
+      return res.status(error.status).json({ success: false, message: error.message });
+    }
+
     if (error.code === "23505") {
       return res.status(409).json({
         success: false,
-        message: "Email, phone, PAN, Aadhaar, GST or slug already exists.",
+        message: "Email, phone, PAN, Aadhaar OR GST already exists.",
       });
     }
-
     return res.status(500).json({
       success: false,
       message: "Internal server error (500).",

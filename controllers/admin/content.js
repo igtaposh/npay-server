@@ -1,3 +1,9 @@
+import { randomUUID } from "node:crypto";
+import {
+  PictureError,
+  upload_profile_picture,
+  delete_profile_picture,
+} from "../../utils/profile_picture.js";
 import { pool } from "../../config/db.js";
 
 export const create_faq = async (req, res) => {
@@ -641,6 +647,19 @@ export const delete_company_details = async (req, res) => {
   }
 };
 
+// Multipart fields arrive as strings. Keep the JSON validation below unchanged.
+function team_contact_fields(req) {
+  const body = { ...req.body };
+  if (req.is("multipart/form-data")) {
+    if (typeof body.sort_order === "string" && /^-?\d+$/.test(body.sort_order)) {
+      body.sort_order = Number(body.sort_order);
+    }
+    if (body.is_active === "true") body.is_active = true;
+    if (body.is_active === "false") body.is_active = false;
+  }
+  return body;
+}
+
 export const create_team_contact = async (req, res) => {
   const {
     role,
@@ -649,9 +668,11 @@ export const create_team_contact = async (req, res) => {
     phone,
     whatsapp,
     image_url,
+    remove_picture = false,
     sort_order = 0,
     is_active = true,
-  } = req.body ?? {};
+  } = team_contact_fields(req);
+  let picture;
 
   try {
     if (
@@ -715,12 +736,13 @@ export const create_team_contact = async (req, res) => {
     }
 
     if (
-      image_url != null &&
-      (typeof image_url !== "string" || image_url.includes("\u0000"))
+      image_url !== undefined ||
+      typeof remove_picture !== "boolean" ||
+      (remove_picture && req.file)
     ) {
       return res.status(400).json({
         success: false,
-        message: "Invalid image url.",
+        message: "Please upload a photo or remove the current one.",
       });
     }
 
@@ -743,7 +765,7 @@ export const create_team_contact = async (req, res) => {
     }
 
     const admin = await pool.query(
-      `SELECT id FROM admins WHERE id = $1`,
+      `SELECT id FROM admins WHERE id = $1 AND status = 'active'`,
       [req.admin.id],
     );
 
@@ -754,21 +776,31 @@ export const create_team_contact = async (req, res) => {
       });
     }
 
+    const id = randomUUID();
+    if (req.file) {
+      picture = await upload_profile_picture(req.file, id, "team-contact");
+    }
+
     const { rows } = await pool.query(
       `INSERT INTO team_contacts (
-         role, role_full, name, phone, whatsapp, image_url, sort_order, is_active
+         role, role_full, name, phone, whatsapp, image_url, sort_order, is_active,
+         id, imagekit_file_id, avatar_thumbnail
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-       RETURNING *`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+       RETURNING id, role, role_full, name, phone, whatsapp, image_url, avatar_thumbnail,
+                 sort_order, is_active, created_at, updated_at`,
       [
         role.trim(),
         role_full.trim(),
         name.trim(),
         phone.trim(),
         whatsapp?.trim() ?? null,
-        image_url?.trim() ?? null,
+        picture?.url ?? null,
         sort_order,
         is_active,
+        id,
+        picture?.fileId,
+        picture?.thumbnail,
       ],
     );
 
@@ -778,6 +810,10 @@ export const create_team_contact = async (req, res) => {
       data: rows[0],
     });
   } catch (error) {
+    if (error instanceof PictureError) {
+      return res.status(error.status).json({ success: false, message: error.message });
+    }
+    if (picture && error.severity === "ERROR") await delete_profile_picture(picture.fileId);
     return res.status(500).json({
       success: false,
       message: "Internal server error (500).",
@@ -794,9 +830,11 @@ export const update_team_contact = async (req, res) => {
     phone,
     whatsapp,
     image_url,
+    remove_picture = false,
     sort_order = 0,
     is_active = true,
-  } = req.body ?? {};
+  } = team_contact_fields(req);
+  let picture;
 
   try {
     if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) {
@@ -867,12 +905,13 @@ export const update_team_contact = async (req, res) => {
     }
 
     if (
-      image_url != null &&
-      (typeof image_url !== "string" || image_url.includes("\u0000"))
+      image_url !== undefined ||
+      typeof remove_picture !== "boolean" ||
+      (remove_picture && req.file)
     ) {
       return res.status(400).json({
         success: false,
-        message: "Invalid image url.",
+        message: "Please upload a photo or remove the current one.",
       });
     }
 
@@ -895,7 +934,7 @@ export const update_team_contact = async (req, res) => {
     }
 
     const admin = await pool.query(
-      `SELECT id FROM admins WHERE id = $1`,
+      `SELECT id FROM admins WHERE id = $1 AND status = 'active'`,
       [req.admin.id],
     );
 
@@ -906,6 +945,22 @@ export const update_team_contact = async (req, res) => {
       });
     }
 
+    const change_picture = Boolean(req.file || remove_picture);
+    let previous_file_id;
+    if (change_picture) {
+      const current = await pool.query(
+        "SELECT imagekit_file_id FROM team_contacts WHERE id = $1",
+        [id],
+      );
+      if (!current.rowCount) {
+        return res.status(404).json({ success: false, message: "Record not found." });
+      }
+      previous_file_id = current.rows[0].imagekit_file_id;
+      if (req.file) {
+        picture = await upload_profile_picture(req.file, id, "team-contact");
+      }
+    }
+
     const { rows } = await pool.query(
       `UPDATE team_contacts
        SET role = $1,
@@ -913,24 +968,39 @@ export const update_team_contact = async (req, res) => {
            name = $3,
            phone = $4,
            whatsapp = $5,
-           image_url = $6,
+           image_url = CASE WHEN $10 THEN $6 ELSE image_url END,
+           imagekit_file_id = CASE WHEN $10 THEN $11 ELSE imagekit_file_id END,
+           avatar_thumbnail = CASE WHEN $10 THEN $12 ELSE avatar_thumbnail END,
            sort_order = $7,
            is_active = $8,
            updated_at = NOW()
-       WHERE id = $9
-       RETURNING *`,
+       WHERE id = $9 AND (NOT $10 OR imagekit_file_id IS NOT DISTINCT FROM $13)
+       RETURNING id, role, role_full, name, phone, whatsapp, image_url, avatar_thumbnail,
+                 sort_order, is_active, created_at, updated_at`,
       [
         role.trim(),
         role_full.trim(),
         name.trim(),
         phone.trim(),
         whatsapp?.trim() ?? null,
-        image_url?.trim() ?? null,
+        picture?.url ?? null,
         sort_order,
         is_active,
         id,
+        change_picture,
+        picture?.fileId,
+        picture?.thumbnail,
+        previous_file_id,
       ],
     );
+
+    if (rows.length === 0 && change_picture) {
+      await delete_profile_picture(picture?.fileId);
+      return res.status(409).json({
+        success: false,
+        message: "Contact changed. Reopen the contact and try again.",
+      });
+    }
 
     if (rows.length === 0) {
       return res.status(404).json({
@@ -939,12 +1009,18 @@ export const update_team_contact = async (req, res) => {
       });
     }
 
+    if (change_picture) await delete_profile_picture(previous_file_id);
+
     return res.status(200).json({
       success: true,
       message: "Record updated successfully.",
       data: rows[0],
     });
   } catch (error) {
+    if (error instanceof PictureError) {
+      return res.status(error.status).json({ success: false, message: error.message });
+    }
+    if (picture && error.severity === "ERROR") await delete_profile_picture(picture.fileId);
     return res.status(500).json({
       success: false,
       message: "Internal server error (500).",
@@ -964,7 +1040,7 @@ export const delete_team_contact = async (req, res) => {
     }
 
     const admin = await pool.query(
-      `SELECT id FROM admins WHERE id = $1`,
+      `SELECT id FROM admins WHERE id = $1 AND status = 'active'`,
       [req.admin.id],
     );
 
@@ -976,7 +1052,7 @@ export const delete_team_contact = async (req, res) => {
     }
 
     const { rows } = await pool.query(
-      `DELETE FROM team_contacts WHERE id = $1 RETURNING id`,
+      `DELETE FROM team_contacts WHERE id = $1 RETURNING id, imagekit_file_id`,
       [id],
     );
 
@@ -987,10 +1063,11 @@ export const delete_team_contact = async (req, res) => {
       });
     }
 
+    await delete_profile_picture(rows[0].imagekit_file_id);
     return res.status(200).json({
       success: true,
       message: "Team contact deleted successfully.",
-      data: rows[0],
+      data: { id: rows[0].id },
     });
   } catch (error) {
     return res.status(500).json({
@@ -1393,7 +1470,7 @@ export const list_admin_team_contacts = async (req, res) => {
     }
 
     const { rows } = await pool.query(
-      `SELECT id, role, role_full, name, phone, whatsapp, image_url, sort_order, is_active
+      `SELECT id, role, role_full, name, phone, whatsapp, image_url, avatar_thumbnail, sort_order, is_active
        FROM team_contacts
        ORDER BY sort_order, id`,
       [],

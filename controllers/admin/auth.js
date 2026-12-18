@@ -1,3 +1,8 @@
+import {
+  PictureError,
+  upload_profile_picture,
+  delete_profile_picture,
+} from "../../utils/profile_picture.js";
 import { pool } from "../../config/db.js";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
@@ -606,7 +611,7 @@ export const verify_admin_email_otp = async (req, res) => {
 export const get_admin_profile = async (req, res) => {
   try {
     const { rows } = await pool.query(
-      `SELECT id, name, email, phone, whatsapp, position, image_url, is_email_verified
+      `SELECT id, name, email, phone, whatsapp, position, image_url, avatar_thumbnail, is_email_verified
        FROM admins WHERE id = $1 AND status = 'active'`,
       [req.admin.id],
     );
@@ -722,16 +727,20 @@ export const update_admin = async (req, res) => {
   const {
     password,
     password_hash,
-    image_url,
     position,
     whatsapp,
     phone,
     name,
-  } = req.body;
+  } = req.body || {};
 
   const { id } = req.admin;
 
+  let picture;
   try {
+    if (req.body?.image_url !== undefined || req.body?.imagekit_file_id !== undefined) {
+      return res.status(400).json({ success: false, message: "Upload a profile picture instead of providing a URL." });
+    }
+
     if (!password || typeof password !== "string") {
       return res.status(400).json({
         success: false,
@@ -740,7 +749,7 @@ export const update_admin = async (req, res) => {
     }
 
     const { rows } = await pool.query(
-      `SELECT id, password_hash FROM admins
+      `SELECT id, password_hash, imagekit_file_id FROM admins
        WHERE id = $1 AND status = 'active'`,
       [id],
     );
@@ -766,7 +775,7 @@ export const update_admin = async (req, res) => {
 
     if (
       password_hash == null &&
-      image_url == null &&
+      !req.file &&
       position == null &&
       whatsapp == null &&
       phone == null &&
@@ -815,9 +824,7 @@ export const update_admin = async (req, res) => {
 
     if (
       (position != null && (typeof position !== "string" || !position.trim() || position.length > 100)) ||
-      (name != null && name.length > 200) ||
-      (image_url != null && image_url !== "" &&
-        (typeof image_url !== "string" || !/^https?:\/\/[^\s]+$/i.test(image_url)))
+      (name != null && name.length > 200)
     ) {
       return res.status(400).json({ success: false, message: "Invalid profile details." });
     }
@@ -825,10 +832,16 @@ export const update_admin = async (req, res) => {
     const new_password_hash =
       password_hash != null ? await bcrypt.hash(password_hash, 12) : null;
 
+    if (req.file) {
+      picture = await upload_profile_picture(req.file, id);
+    }
+
     const updated_admin = await pool.query(
       `UPDATE admins SET
         password_hash = COALESCE($1, password_hash),
-        image_url = NULLIF(COALESCE($2, image_url), ''),
+        image_url = COALESCE($2, image_url),
+        imagekit_file_id = COALESCE($9, imagekit_file_id),
+        avatar_thumbnail = COALESCE($11, avatar_thumbnail),
         position = COALESCE($3, position),
         whatsapp = NULLIF(COALESCE($4, whatsapp), ''),
         phone = NULLIF(COALESCE($5, phone), ''),
@@ -839,29 +852,37 @@ export const update_admin = async (req, res) => {
           ELSE credentials_changed_at
         END
        WHERE id = $7
-       AND password_hash = $8
+       AND password_hash = $8 AND status = 'active'
+       AND ($9::text IS NULL OR imagekit_file_id IS NOT DISTINCT FROM $10)
        RETURNING
-         id, name, email, image_url, position,
+         id, name, email, image_url, avatar_thumbnail, position,
          whatsapp, phone, updated_at,
          credentials_changed_at`,
       [
         new_password_hash,
-        image_url,
+        picture?.url,
         position,
         whatsapp,
         phone,
         name,
         id,
         rows[0].password_hash,
+        picture?.fileId,
+        rows[0].imagekit_file_id,
+        picture?.thumbnail,
       ],
     );
 
     if (updated_admin.rowCount === 0) {
+      await delete_profile_picture(picture?.fileId);
       return res.status(409).json({
         success: false,
         message: "Account details changed. Please try again.",
       });
     }
+
+    // The database now points at the new file. Only remove the previous managed upload.
+    if (picture) await delete_profile_picture(rows[0].imagekit_file_id);
 
     return res.status(200).json({
       success: true,
@@ -869,7 +890,12 @@ export const update_admin = async (req, res) => {
       data: updated_admin.rows[0],
     });
   } catch (error) {
-    console.error(error.message);
+    if (error instanceof PictureError) {
+      return res.status(error.status).json({ success: false, message: error.message });
+    }
+    // Only a confirmed PostgreSQL rejection guarantees the update didn't commit.
+    if (picture && error.severity === "ERROR") await delete_profile_picture(picture.fileId);
+    console.error("Admin profile update failed.", error.code);
 
     return res.status(500).json({
       success: false,

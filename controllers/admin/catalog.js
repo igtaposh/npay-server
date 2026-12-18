@@ -1,17 +1,45 @@
 import { pool } from "../../config/db.js";
 
+import { randomUUID } from "node:crypto";
+import {
+  PictureError,
+  upload_profile_picture,
+  delete_profile_picture,
+} from "../../utils/profile_picture.js";
+import axios from "axios";
+
+function operator_fields(req) {
+  const body = { ...req.body };
+  if (req.is("multipart/form-data")) {
+    if (
+      typeof body.account_digits === "string" &&
+      /^\d+$/.test(body.account_digits)
+    ) {
+      body.account_digits = Number(body.account_digits);
+    }
+    if (body.is_active === "true") body.is_active = true;
+    if (body.is_active === "false") body.is_active = false;
+  }
+  return body;
+}
+
+const operator_columns = `id, code, name, service, logo_url, logo_thumbnail,
+  account_label, account_digits, min_amount, max_amount, is_active, created_at, updated_at`;
+
 export const create_operator = async (req, res) => {
   const {
     code,
     name,
     service,
     logo_url,
+    remove_picture = false,
     account_label,
     account_digits,
     min_amount = 1,
     max_amount = 100000,
     is_active = true,
-  } = req.body ?? {};
+  } = operator_fields(req);
+  let logo;
 
   try {
     if (
@@ -39,14 +67,13 @@ export const create_operator = async (req, res) => {
     }
 
     if (
-      logo_url != null &&
-      (typeof logo_url !== "string" ||
-        logo_url.includes("\u0000") ||
-        logo_url.trim().length > 2048)
+      logo_url !== undefined ||
+      typeof remove_picture !== "boolean" ||
+      (remove_picture && req.file)
     ) {
       return res.status(400).json({
         success: false,
-        message: "Invalid logo url.",
+        message: "Upload a logo or remove the current one.",
       });
     }
 
@@ -122,23 +149,29 @@ export const create_operator = async (req, res) => {
       });
     }
 
+    const id = randomUUID();
+    if (req.file) logo = await upload_profile_picture(req.file, id, "operator");
+
     const { rows } = await pool.query(
       `INSERT INTO service_operators (
          code, name, service, logo_url, account_label, account_digits,
-         min_amount, max_amount, is_active
+         min_amount, max_amount, is_active, id, imagekit_file_id, logo_thumbnail
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-       RETURNING *`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+       RETURNING ${operator_columns}`,
       [
         code.trim(),
         name.trim(),
         service,
-        logo_url?.trim() ?? null,
+        logo?.url ?? null,
         account_label?.trim() ?? null,
         account_digits ?? null,
         min_amount,
         max_amount,
         is_active,
+        id,
+        logo?.fileId,
+        logo?.thumbnail,
       ],
     );
 
@@ -148,6 +181,13 @@ export const create_operator = async (req, res) => {
       data: rows[0],
     });
   } catch (error) {
+    if (error instanceof PictureError) {
+      return res
+        .status(error.status)
+        .json({ success: false, message: error.message });
+    }
+    if (logo && error.severity === "ERROR")
+      await delete_profile_picture(logo.fileId);
     if (error.code === "23505") {
       return res.status(409).json({
         success: false,
@@ -169,12 +209,14 @@ export const update_operator = async (req, res) => {
     name,
     service,
     logo_url,
+    remove_picture = false,
     account_label,
     account_digits,
     min_amount = 1,
     max_amount = 100000,
     is_active = true,
-  } = req.body ?? {};
+  } = operator_fields(req);
+  let logo;
 
   try {
     if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) {
@@ -209,14 +251,13 @@ export const update_operator = async (req, res) => {
     }
 
     if (
-      logo_url != null &&
-      (typeof logo_url !== "string" ||
-        logo_url.includes("\u0000") ||
-        logo_url.trim().length > 2048)
+      logo_url !== undefined ||
+      typeof remove_picture !== "boolean" ||
+      (remove_picture && req.file)
     ) {
       return res.status(400).json({
         success: false,
-        message: "Invalid logo url.",
+        message: "Upload a logo or remove the current one.",
       });
     }
 
@@ -292,33 +333,64 @@ export const update_operator = async (req, res) => {
       });
     }
 
+    const change_logo = Boolean(req.file || remove_picture);
+    let previous_file_id;
+    if (change_logo) {
+      const current = await pool.query(
+        "SELECT imagekit_file_id FROM service_operators WHERE id = $1",
+        [id],
+      );
+      if (!current.rowCount) {
+        return res
+          .status(404)
+          .json({ success: false, message: "Operator not found." });
+      }
+      previous_file_id = current.rows[0].imagekit_file_id;
+      if (req.file)
+        logo = await upload_profile_picture(req.file, id, "operator");
+    }
+
     const { rows } = await pool.query(
       `UPDATE service_operators
        SET code = $1,
            name = $2,
            service = $3,
-           logo_url = $4,
+           logo_url = CASE WHEN $11 THEN $4 ELSE logo_url END,
+           imagekit_file_id = CASE WHEN $11 THEN $12 ELSE imagekit_file_id END,
+           logo_thumbnail = CASE WHEN $11 THEN $13 ELSE logo_thumbnail END,
            account_label = $5,
            account_digits = $6,
            min_amount = $7,
            max_amount = $8,
            is_active = $9,
            updated_at = NOW()
-       WHERE id = $10
-       RETURNING *`,
+       WHERE id = $10 AND (NOT $11 OR imagekit_file_id IS NOT DISTINCT FROM $14)
+       RETURNING ${operator_columns}`,
       [
         code.trim(),
         name.trim(),
         service,
-        logo_url?.trim() ?? null,
+        logo?.url ?? null,
         account_label?.trim() ?? null,
         account_digits ?? null,
         min_amount,
         max_amount,
         is_active,
         id,
+        change_logo,
+        logo?.fileId,
+        logo?.thumbnail,
+        previous_file_id,
       ],
     );
+
+    if (!rows.length && change_logo) {
+      await delete_profile_picture(logo?.fileId);
+      return res.status(409).json({
+        success: false,
+        message: "Operator changed. Reopen the operator and try again.",
+      });
+    }
 
     if (rows.length === 0) {
       return res.status(404).json({
@@ -327,12 +399,21 @@ export const update_operator = async (req, res) => {
       });
     }
 
+    if (change_logo) await delete_profile_picture(previous_file_id);
+
     return res.status(200).json({
       success: true,
       message: "Record updated successfully.",
       data: rows[0],
     });
   } catch (error) {
+    if (error instanceof PictureError) {
+      return res
+        .status(error.status)
+        .json({ success: false, message: error.message });
+    }
+    if (logo && error.severity === "ERROR")
+      await delete_profile_picture(logo.fileId);
     if (error.code === "23505") {
       return res.status(409).json({
         success: false,
@@ -371,7 +452,7 @@ export const delete_operator = async (req, res) => {
     }
 
     const { rows } = await pool.query(
-      `DELETE FROM service_operators WHERE id = $1 RETURNING id`,
+      `DELETE FROM service_operators WHERE id = $1 RETURNING id, imagekit_file_id`,
       [id],
     );
 
@@ -382,10 +463,11 @@ export const delete_operator = async (req, res) => {
       });
     }
 
+    await delete_profile_picture(rows[0].imagekit_file_id);
     return res.status(200).json({
       success: true,
       message: "Operator deleted successfully.",
-      data: rows[0],
+      data: { id: rows[0].id },
     });
   } catch (error) {
     if (error.code === "23503") {
@@ -427,7 +509,7 @@ export const get_operator = async (req, res) => {
     }
 
     const { rows } = await pool.query(
-      `SELECT * FROM service_operators WHERE id = $1`,
+      `SELECT ${operator_columns} FROM service_operators WHERE id = $1`,
       [id],
     );
 
@@ -723,105 +805,106 @@ export const get_circle = async (req, res) => {
   }
 };
 
+export const fetch_plans = async (req, res) => {
+  const client = await pool.connect();
+
+  try {
+    const operators = await pool.query(
+      `SELECT code, id FROM service_operators WHERE service = 'prepaid' AND is_active = true`,
+    );
+
+    const circles = await pool.query(
+      `SELECT code, id FROM telecom_circles WHERE is_active = true`,
+    );
+
+    for (const o of operators.rows) {
+      for (const c of circles.rows) {
+        const plans_data = await axios.post(
+          "https://app.way2api.com/api/v1/mobile/recharge-plans",
+          {
+            operator: o.code,
+            circle: c.code,
+          },
+          {
+            headers: {
+              Authorization: `Bearer ${process.env.WAY2API_TOKEN}`,
+              "Content-Type": "application/json",
+            },
+          },
+        );
+
+        const plans = plans_data.data?.data?.result?.plans;
+        console.log(plans);
+
+        if (!Array.isArray(plans) || plans.length === 0) {
+          continue;
+        }
+
+        await client.query("BEGIN");
+
+        await client.query(
+          `DELETE FROM prepaid_plans
+         WHERE operator_id = $1 AND circle_id = $2`,
+          [o.id, c.id],
+        );
+
+        for (const plan of plans) {
+          await client.query(
+            `INSERT INTO prepaid_plans (
+            operator_id,
+            circle_id,
+            category,
+            amount,
+            validity_days,
+            description,
+            is_active
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+            [
+              o.id,
+              c.id,
+
+              plan.category,
+              plan.amount,
+              plan.validity_days,
+              plan.description,
+              plan.status == "active" ? true : false,
+            ],
+          );
+        }
+
+        await client.query("COMMIT");
+      }
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Recharge plans updated successfully.",
+    });
+  } catch (error) {
+    await client.query("ROLLBACK");
+
+    console.error(error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to update recharge plans.",
+    });
+  } finally {
+    client.release();
+  }
+};
+
 export const create_plan = async (req, res) => {
   const {
     operator_id,
     circle_id,
-    code,
-    name,
     category,
     amount,
-    data_allowance,
-    validity,
-    channels,
+    validity_days,
     description,
-    tag,
-    is_active = true,
   } = req.body ?? {};
 
   try {
-    if (
-      typeof code !== "string" ||
-      !code.trim() ||
-      code.includes("\u0000") ||
-      code.trim().length > 100
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid code.",
-      });
-    }
-
-    if (
-      typeof name !== "string" ||
-      !name.trim() ||
-      name.includes("\u0000") ||
-      name.trim().length > 200
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid name.",
-      });
-    }
-
-    if (
-      data_allowance != null &&
-      (typeof data_allowance !== "string" ||
-        data_allowance.includes("\u0000") ||
-        data_allowance.trim().length > 100)
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid data allowance.",
-      });
-    }
-
-    if (
-      validity != null &&
-      (typeof validity !== "string" ||
-        validity.includes("\u0000") ||
-        validity.trim().length > 100)
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid validity.",
-      });
-    }
-
-    if (
-      channels != null &&
-      (typeof channels !== "string" ||
-        channels.includes("\u0000") ||
-        channels.trim().length > 100)
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid channels.",
-      });
-    }
-
-    if (
-      description != null &&
-      (typeof description !== "string" || description.includes("\u0000"))
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid description.",
-      });
-    }
-
-    if (
-      tag != null &&
-      (typeof tag !== "string" ||
-        tag.includes("\u0000") ||
-        tag.trim().length > 100)
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid tag.",
-      });
-    }
-
     if (
       typeof operator_id !== "string" ||
       !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(operator_id)
@@ -842,22 +925,16 @@ export const create_plan = async (req, res) => {
         message: "Invalid circle ID.",
       });
     }
-
-    if (
-      ![
-        "popular",
-        "unlimited",
-        "data",
-        "talktime",
-        "isd",
-        "topup",
-        "dth",
-        "gift-code",
-      ].includes(category)
-    ) {
+    if (validity_days != null && typeof validity_days !== "number") {
       return res.status(400).json({
         success: false,
-        message: "Invalid plan category.",
+        message: "Invalid validity.",
+      });
+    }
+    if (category != null && typeof category !== "string") {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid category.",
       });
     }
 
@@ -872,10 +949,13 @@ export const create_plan = async (req, res) => {
       });
     }
 
-    if (typeof is_active !== "boolean") {
+    if (
+      description != null &&
+      (typeof description !== "string" || description.includes("\u0000"))
+    ) {
       return res.status(400).json({
         success: false,
-        message: "is_active must be true or false.",
+        message: "Invalid description.",
       });
     }
 
@@ -893,24 +973,17 @@ export const create_plan = async (req, res) => {
 
     const { rows } = await pool.query(
       `INSERT INTO prepaid_plans (
-         operator_id, circle_id, code, name, category, amount, data_allowance,
-         validity, channels, description, tag, is_active
+         operator_id, circle_id, category, amount, validity_days, description
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
        RETURNING *`,
       [
         operator_id,
         circle_id ?? null,
-        code.trim(),
-        name.trim(),
         category,
         amount,
-        data_allowance?.trim() ?? null,
-        validity?.trim() ?? null,
-        channels?.trim() ?? null,
+        validity_days,
         description?.trim() ?? null,
-        tag?.trim() ?? null,
-        is_active,
       ],
     );
 
@@ -920,20 +993,6 @@ export const create_plan = async (req, res) => {
       data: rows[0],
     });
   } catch (error) {
-    if (error.code === "23505") {
-      return res.status(409).json({
-        success: false,
-        message: "A record with this code or name already exists.",
-      });
-    }
-
-    if (error.code === "23503") {
-      return res.status(400).json({
-        success: false,
-        message: "Operator or circle does not exist.",
-      });
-    }
-
     return res.status(500).json({
       success: false,
       message: "Internal server error (500).",
@@ -946,16 +1005,10 @@ export const update_plan = async (req, res) => {
   const {
     operator_id,
     circle_id,
-    code,
-    name,
     category,
     amount,
-    data_allowance,
-    validity,
-    channels,
+    validity_days,
     description,
-    tag,
-    is_active = true,
   } = req.body ?? {};
 
   try {
@@ -965,89 +1018,6 @@ export const update_plan = async (req, res) => {
         message: "Invalid record ID.",
       });
     }
-
-    if (
-      typeof code !== "string" ||
-      !code.trim() ||
-      code.includes("\u0000") ||
-      code.trim().length > 100
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid code.",
-      });
-    }
-
-    if (
-      typeof name !== "string" ||
-      !name.trim() ||
-      name.includes("\u0000") ||
-      name.trim().length > 200
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid name.",
-      });
-    }
-
-    if (
-      data_allowance != null &&
-      (typeof data_allowance !== "string" ||
-        data_allowance.includes("\u0000") ||
-        data_allowance.trim().length > 100)
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid data allowance.",
-      });
-    }
-
-    if (
-      validity != null &&
-      (typeof validity !== "string" ||
-        validity.includes("\u0000") ||
-        validity.trim().length > 100)
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid validity.",
-      });
-    }
-
-    if (
-      channels != null &&
-      (typeof channels !== "string" ||
-        channels.includes("\u0000") ||
-        channels.trim().length > 100)
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid channels.",
-      });
-    }
-
-    if (
-      description != null &&
-      (typeof description !== "string" || description.includes("\u0000"))
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid description.",
-      });
-    }
-
-    if (
-      tag != null &&
-      (typeof tag !== "string" ||
-        tag.includes("\u0000") ||
-        tag.trim().length > 100)
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid tag.",
-      });
-    }
-
     if (
       typeof operator_id !== "string" ||
       !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(operator_id)
@@ -1069,21 +1039,10 @@ export const update_plan = async (req, res) => {
       });
     }
 
-    if (
-      ![
-        "popular",
-        "unlimited",
-        "data",
-        "talktime",
-        "isd",
-        "topup",
-        "dth",
-        "gift-code",
-      ].includes(category)
-    ) {
+    if (typeof category !== "string") {
       return res.status(400).json({
         success: false,
-        message: "Invalid plan category.",
+        message: "Invalid category.",
       });
     }
 
@@ -1098,10 +1057,20 @@ export const update_plan = async (req, res) => {
       });
     }
 
-    if (typeof is_active !== "boolean") {
+    if (validity_days != null && typeof validity_days !== Number) {
       return res.status(400).json({
         success: false,
-        message: "is_active must be true or false.",
+        message: "Invalid validity days.",
+      });
+    }
+
+    if (
+      description != null &&
+      (typeof description !== "string" || description.includes("\u0000"))
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid description.",
       });
     }
 
@@ -1121,32 +1090,19 @@ export const update_plan = async (req, res) => {
       `UPDATE prepaid_plans
        SET operator_id = $1,
            circle_id = $2,
-           code = $3,
-           name = $4,
-           category = $5,
-           amount = $6,
-           data_allowance = $7,
-           validity = $8,
-           channels = $9,
-           description = $10,
-           tag = $11,
-           is_active = $12,
-           updated_at = NOW()
-       WHERE id = $13
+           category = $3,
+           amount = $4,
+           validity = $5,
+           description = $6,
+       WHERE id = $7
        RETURNING *`,
       [
         operator_id,
-        circle_id ?? null,
-        code.trim(),
-        name.trim(),
+        circle_id,
         category,
         amount,
-        data_allowance?.trim() ?? null,
-        validity?.trim() ?? null,
-        channels?.trim() ?? null,
-        description?.trim() ?? null,
-        tag?.trim() ?? null,
-        is_active,
+        validity_days,
+        description,
         id,
       ],
     );
@@ -1164,20 +1120,6 @@ export const update_plan = async (req, res) => {
       data: rows[0],
     });
   } catch (error) {
-    if (error.code === "23505") {
-      return res.status(409).json({
-        success: false,
-        message: "A record with this code or name already exists.",
-      });
-    }
-
-    if (error.code === "23503") {
-      return res.status(400).json({
-        success: false,
-        message: "Operator or circle does not exist.",
-      });
-    }
-
     return res.status(500).json({
       success: false,
       message: "Internal server error (500).",
@@ -1315,8 +1257,7 @@ export const list_admin_operators = async (req, res) => {
     }
 
     const { rows } = await pool.query(
-      `SELECT id, code, name, service, logo_url, account_label, account_digits,
-              min_amount, max_amount, is_active, created_at, updated_at
+      `SELECT ${operator_columns}
        FROM service_operators
        WHERE ($1::text IS NULL OR service = $1)
        ORDER BY name, id`,
@@ -1409,17 +1350,19 @@ export const list_admin_plans = async (req, res) => {
     }
 
     const { rows } = await pool.query(
-      `SELECT plans.id, plans.operator_id, plans.circle_id, plans.code, plans.name,
-              plans.category, plans.amount, plans.data_allowance, plans.validity,
-              plans.channels, plans.description, plans.tag, plans.is_active,
-              plans.created_at, plans.updated_at
-       FROM prepaid_plans plans
-       WHERE ($1::uuid IS NULL OR plans.operator_id = $1)
-         AND ($2::uuid IS NULL OR plans.circle_id = $2)
-       ORDER BY plans.name, plans.id`,
+      `SELECT
+      plans.*,
+      o.name AS operator_name,
+      c.name AS circle_name
+   FROM prepaid_plans plans
+   LEFT JOIN service_operators o ON o.id = plans.operator_id
+   LEFT JOIN telecom_circles c ON c.id = plans.circle_id
+   WHERE ($1::uuid IS NULL OR plans.operator_id = $1)
+     AND ($2::uuid IS NULL OR plans.circle_id = $2)
+   ORDER BY plans.id`,
       [operator_id ?? null, circle_id ?? null],
     );
-
+    console.log(rows);
     return res.status(200).json({
       success: true,
       message: "Plans retrieved successfully.",
